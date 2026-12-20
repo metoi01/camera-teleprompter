@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Teleprompter</title>
+<style id="css">
+:root {
+  --bg: #0c0c0c;
+  --s1: #151515;
+  --s2: #202020;
+  --ink: #f4f4f1;
+  --mute: #8d8d88;
+  --sage: #9cb8a2;
+  --sage-ink: #0c140e;
+  --mark: #3b5444;
+  --warm: #c9a57a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#app { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+
+/* Düğmeler: düz dolgu, köşe yok. Hover ve basış --h ve ölçekle yay çözücüden gelir. */
+.btn {
+  appearance: none; border: 0; border-radius: 0; cursor: pointer;
+  font: inherit; font-weight: 600; color: var(--ink);
+  background: var(--s2);
+  background: color-mix(in srgb, var(--ink) calc(var(--h, 0) * 9%), var(--s2));
+  padding: 10px 16px; white-space: nowrap;
+  will-change: transform;
+}
+.btn.primary {
+  color: var(--sage-ink);
+  background: var(--sage);
+  background: color-mix(in srgb, #ffffff calc(var(--h, 0) * 14%), var(--sage));
+}
+:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
+
+/* Ayar ekranı */
+#editor { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 12px; gap: 10px; }
+body.read #editor { display: none; }
+#text {
+  flex: 1 1 auto; min-height: 0; width: 100%; resize: none; border: 0; border-radius: 0;
+  background: var(--s1); color: var(--ink);
+  font: 18px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: 16px;
+}
+#text::placeholder { color: var(--mute); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.row label { display: inline-flex; align-items: center; gap: 8px; color: var(--mute); margin-right: 8px; }
+input[type=range] { accent-color: var(--sage); width: 150px; }
+input[type=text], input[type=number] { width: 72px; font: inherit; color: var(--ink); background: var(--s2); border: 0; border-radius: 0; padding: 8px; }
+output { color: var(--ink); min-width: 2.2em; display: inline-block; }
+#editorMsg { margin: 0; min-height: 1.4em; color: var(--ink); font-weight: 600; }
+.summary { margin: 0; min-height: 1.4em; font-size: 13px; color: var(--mute); }
+input[type=text] { width: 150px; }
+.keys { margin: 0; font-size: 12px; color: var(--mute); }
+
+/* Okuma alanı: yalnızca metin */
+#slot { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+body:not(.read) #slot { display: none; }
+.pipnote { margin: 0; padding: 18px 14px; color: var(--mute); }
+#reader {
+  --fs: 32px;
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+  position: relative; background: var(--bg); outline: none;
+}
+body.pip #reader { height: 100vh; }
+#stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+/* Dar sütun: yaklaşık 30-34 karakter, yatayda ortalı; geniş ekranda bile göz yanlara gitmez. Genişlik yazıyla birlikte ölçeklenir. */
+#scroller { position: relative; padding: 0 22px; margin: 0 auto; font-size: var(--fs); max-width: min(100%, 19em); will-change: transform; }
+#marker {
+  position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0;
+  background: var(--mark); pointer-events: none; will-change: transform;
+}
+/* Konumlu değil: kelimelerin offsetParent'ı #scroller kalsın, kutu aynı koordinatta çalışsın. */
+#words {
+  margin: 0; padding-bottom: 85vh; text-align: center;
+  font-size: 1em; line-height: 1.4; font-weight: 600;
+  user-select: none; -webkit-user-select: none;
+  overflow-wrap: break-word;
+}
+.w { position: relative; cursor: pointer; }
+.para { margin: 0 0 0.3em; }
+.hint { font-size: max(12px, 0.38em); line-height: 1.35; font-weight: 500; color: var(--mute); margin: 0.6em 0 0.3em; }
+.hint.title { color: var(--sage); opacity: 0.8; }
+
+/* Sayaç: sütunun dışında, sağ altta, soluk. Süre dolunca yalnız renk sıcak tona döner. */
+#timer {
+  position: absolute; right: 12px; bottom: 8px; max-width: 46%; text-align: right; pointer-events: none;
+  font-variant-numeric: tabular-nums; color: var(--sage); opacity: 0.55;
+}
+#tclock { font-size: 13px; font-weight: 600; }
+#tinfo { font-size: 11px; font-weight: 500; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#timer.over { color: var(--warm); opacity: 0.8; }
+#tinfo.slow { color: var(--warm); }
+
+@media (max-width: 520px) { input[type=range] { width: 110px; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="editor">
+    <textarea id="text" spellcheck="false" placeholder="Metni buraya yapıştır, sonra Okumaya başla'ya bas."></textarea>
+    <p id="editorMsg" role="status"></p>
+    <div class="row">
+      <label>Adın
+        <input type="text" id="name" list="names" placeholder="boş = tüm metin" autocomplete="off" spellcheck="false">
+      </label>
+      <datalist id="names"></datalist>
+      <label>Okuma hızı (tahmini)
+        <input type="range" id="wpm" min="100" max="220" step="5" value="150">
+        <output id="wpmOut">150</output> kelime/dk
+      </label>
+      <label>Hedef süre (dk, başlıksız metin için)
+        <input type="number" id="target" min="0" max="120" step="1" placeholder="kapalı">
+      </label>
+    </div>
+    <p class="summary" id="summary" role="status"></p>
+    <div class="row">
+      <label>Yazı boyutu
+        <input type="range" id="size" min="20" max="80" step="2" value="32">
+        <output id="sizeOut">32</output>
+      </label>
+      <button class="btn primary" data-action="read" type="button">Okumaya başla</button>
+      <button class="btn" data-action="pip" type="button" id="btnPip" hidden>Üstte tut</button>
+      <button class="btn" data-action="full" type="button" id="btnFull" hidden>Tam ekran</button>
+      <button class="btn" data-action="sample" type="button">Örnek metni yükle</button>
+    </div>
+    <p class="keys">→ ← kelime · ↓ ↑ satır · Boşluk ya da PageDown sonraki satır · Shift+Boşluk ya da PageUp önceki satır · Home baştan · + − boyut · T sayaç · F tam ekran · Esc ayarlar</p>
+  </div>
+
+  <div id="slot">
+    <p class="pipnote" id="pipnote" hidden>Okuma alanı üstte tutulan pencerede. Esc ya da pencereyi kapatmak ayarlara döndürür.</p>
+    <section id="reader" tabindex="-1" aria-label="Okuma alanı">
+      <div id="stage">
+        <div id="scroller">
+          <div id="marker"></div>
+          <div id="words"></div>
+        </div>
+      </div>
+      <div id="timer" aria-hidden="true"><div id="tclock">00:00</div><div id="tinfo"></div></div>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ------------------------------------------------------------------ *
+ * Metin çözümleme: bölüm başlıkları, kişi süzme, süre bütçeleri (saf fonksiyonlar, DOM yok).
+ *   "N. Başlık · M:SS–M:SS · Konuşmacılar"   bölüm başlığı
+ *   "Ad: metin"                                kişiye ait satır
+ *   "M:SS Ad, /yol: \"konuşma\""               zaman damgalı satır
+ *   "Geçiş: ...", [not], (not)                 ipucu (okunmaz, süreye girmez)
+ * ------------------------------------------------------------------ */
+/* PARSER-BEGIN */
+const nrm = (s) => String(s).toLowerCase().normalize('NFD').replace(/\p{M}+/gu, '')
+  .replace(/ı/g, 'i').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const TIME = '\\d{1,2}(?::\\d{2}){1,2}';
+const HEADER = new RegExp('^(\\d+)[.)]\\s+(.+?)\\s*[·|]\\s*(' + TIME + ')\\s*[–—-]\\s*(' + TIME + ')\\s*(?:[·|]\\s*(.*))?$', 'u');
+const STAMP = new RegExp('^(' + TIME + ')\\s+(\\p{Lu}[\\p{L}\\p{N}\'’-]*)(.*)$', 'u');
+const LABEL = /^(\p{Lu}[\p{L}\p{N}'’-]*)\s*:\s+(.+)$/u;
+const HINT_LABEL = /^(gecis|acilis|basta bir kez|olasi sorular|possible questions|likely questions|sahne|notlar?|ipucu|transition|opening|cue|notes?|tips?)( |$)/;
+const QNA_LABEL = /^(olasi sorular|possible questions|likely questions)/;
+const EVERY = /(^| )(herkes|everyone|everybody|all)( |$)/;
+const parseT = (s) => { const p = s.split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
+const fmtT = (sec) => {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const p = (n) => String(n).padStart(2, '0');
+  return h ? h + ':' + p(m) + ':' + p(s) : m + ':' + p(s);
+};
+const hasWord = (hay, w) => (' ' + hay + ' ').includes(' ' + w + ' ');
+const wc = (t) => t.split(/\s+/).filter(Boolean).length;
+function splitNotes(s) {
+  const notes = [];
+  const text = s.replace(/\[([^\]]*)\]|\(([^)]*)\)/g, (m, a, b) => { notes.push((a || b || '').trim()); return ' '; })
+    .replace(/\s+/g, ' ').trim();
+  return { text, notes: notes.filter(Boolean) };
+}
+function parseScript(text) {
+  const secs = [], names = [];
+  let cur = null, qna = false;
+  const addName = (n) => { if (n && !names.some((x) => nrm(x) === nrm(n))) names.push(n); };
+  const open = (o) => { cur = Object.assign({ no: null, title: '', start: null, end: null, spk: '', lines: [] }, o); secs.push(cur); qna = false; };
+  const hint = (t) => cur.lines.push({ k: 'hint', text: t });
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const h = HEADER.exec(line);
+    if (h) {
+      open({ no: h[1], title: h[2].trim(), start: parseT(h[3]), end: parseT(h[4]), spk: (h[5] || '').trim() });
+      cur.spk.split(/[\s,&;·|]+/).forEach((t) => { if (/^\p{Lu}/u.test(t) && !EVERY.test(nrm(t))) addName(t); });
+      continue;
+    }
+    if (!cur) open({});
+    if (qna) { hint(line); continue; }
+    if (/^[\[(].*[\])]$/.test(line)) { hint(line.slice(1, -1).trim()); continue; }
+    let m = /^([^:]{1,40}?)\s*:\s*(.*)$/.exec(line);
+    if (m && HINT_LABEL.test(nrm(m[1]))) { if (QNA_LABEL.test(nrm(m[1]))) qna = true; hint(line); continue; }
+    if ((m = STAMP.exec(line))) {
+      const { text: rest, notes } = splitNotes(m[3]);
+      const quotes = [...rest.matchAll(/["“]([^"”]*)["”]/g)];
+      let speech, before;
+      if (quotes.length) { const q = quotes[quotes.length - 1]; speech = q[1].trim(); before = rest.slice(0, q.index) + ' ' + rest.slice(q.index + q[0].length); }
+      else { speech = rest; before = rest; }
+      const pm = /(?:^|[\s,])(\/[^\s,:"“”]*)/.exec(before);
+      const path = pm ? pm[1] : '';
+      if (pm) { before = before.replace(pm[1], ' '); if (!quotes.length) speech = before; }
+      const clean = (t) => t.replace(/\s+/g, ' ').replace(/^[\s,:;–-]+|[\s,:;–-]+$/g, '');
+      const hintText = [path, quotes.length ? clean(before) : '', ...notes].filter(Boolean).join(' · ');
+      speech = clean(speech);
+      addName(m[2]);
+      if (!speech) { hint(line); continue; }
+      cur.lines.push({ k: 'stamp', t: parseT(m[1]), name: m[2], speech, hint: hintText, notes: [] });
+      continue;
+    }
+    if ((m = LABEL.exec(line))) {
+      const { text: sp, notes } = splitNotes(m[2]);
+      if (!sp) { hint(line); continue; }
+      addName(m[1]);
+      cur.lines.push({ k: 'label', name: m[1], speech: sp, notes });
+      continue;
+    }
+    const { text: sp, notes } = splitNotes(line);
+    if (!sp) { hint(notes.join(' · ')); continue; }
+    cur.lines.push({ k: 'plain', speech: sp, notes });
+  }
+  return { secs, names, hasHeaders: secs.some((s) => s.no !== null) };
+}
+// Seçilen ada göre gösterilecek paragraflar ve süre birimleri. sel boş ya da "hepsi" = tüm metin.
+function compile(P, selRaw, wpm, targetMin) {
+  const selN = nrm(selRaw);
+  const sel = (selN === '' || selN === 'hepsi' || selN === 'all' || selN === 'tumu') ? '' : selN;
+  const paras = [], units = [];
+  const note = (t) => ({ text: t, cls: 'hint' });
+  for (const sec of P.secs) {
+    const spkN = nrm(sec.spk);
+    const herkes = EVERY.test(spkN), header = sec.no !== null;
+    if (header && sel && !herkes && !hasWord(spkN, sel)) continue;
+    const multi = herkes || /[,&;]|\s(ve|and)\s/i.test(sec.spk);
+    const stamps = sec.lines.filter((l) => l.k === 'stamp');
+    const hasLabels = sec.lines.some((l) => l.k === 'label');
+    const plainOk = sel === '' || !header || !(stamps.length || hasLabels) || !multi;
+    const reads = [];
+    let pending = [];
+    for (const l of sec.lines) {
+      if (l.k === 'hint') { pending.push(note(l.text)); continue; }
+      let key = null;
+      if (l.k === 'stamp') { if (sel === '' || hasWord(nrm(l.name), sel)) key = 'T' + stamps.indexOf(l); }
+      else if (l.k === 'label') { if (sel === '' || hasWord(nrm(l.name), sel)) key = 'S'; }
+      else if (plainOk) key = 'S';
+      if (!key) continue;
+      const pre = pending; pending = [];
+      if (l.hint) pre.push({ text: l.hint, cls: 'path' });
+      reads.push({ l, key, pre, post: (l.notes || []).map(note) });
+    }
+    if (!reads.length) continue;
+    reads[reads.length - 1].post.push(...pending);
+    if (header) reads[0].pre.unshift({ text: sec.no + '. ' + sec.title, cls: 'title' });
+    const idx = {};
+    for (const r of reads) {
+      if (!(r.key in idx)) {
+        let t0 = sec.start, t1 = sec.end;
+        if (r.key !== 'S') { const i = +r.key.slice(1); t0 = stamps[i].t; t1 = i + 1 < stamps.length ? stamps[i + 1].t : sec.end; }
+        units.push({ sec: sec.no, title: sec.title, t0, t1, budget: (t0 != null && t1 != null && t1 > t0) ? t1 - t0 : null, words: 0 });
+        idx[r.key] = units.length - 1;
+      }
+      const u = idx[r.key];
+      units[u].words += wc(r.l.speech);
+      paras.push({ pre: r.pre, text: r.l.speech, post: r.post, unit: u });
+    }
+  }
+  for (const u of units) {
+    u.est = Math.max(1, Math.round(u.words / wpm * 60));
+    if (u.budget == null) u.budget = (!P.hasHeaders && targetMin > 0) ? targetMin * 60 : u.est;
+    u.range = (u.t0 != null && u.t1 != null) ? fmtT(u.t0) + '–' + fmtT(u.t1) : '';
+  }
+  return { paras, units, names: P.names, hasHeaders: P.hasHeaders };
+}
+/* PARSER-END */
+
+
+/* ------------------------------------------------------------------ *
+ * Fizik: kütle + yay + sönümleme. Süre ve eğri seçilmez; hareket modelden çıkar.
+ * ------------------------------------------------------------------ */
+// Feel.words("calm, soft, slightly heavy"): m 1.73, k 131.07, c 28.83 -> 1.38 Hz, zeta 0.96 (aşmasız, sakin, hafif ağır).
+// Metin kayması, vurgu kutusu, belirme ve kelime solması bu yayla gider.
+const CALM = { m: 1.7320508, k: 131.074938, c: 28.829079 };
+// Feel.words("light, crisp"): m 0.45, k 202.52, c 14.70 -> 3.4 Hz, zeta 0.77 (düğme basışı ve hover).
+const CRISP = { m: 0.45, k: 202.524282, c: 14.701632 };
+
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+const active = new Set();
+let raf = 0, lastTs = 0, rafHost = window;
+
+class Spring {
+  constructor(x, p, apply, eps) {
+    this.x = x; this.t = x; this.v = 0; this.p = p; this.apply = apply; this.eps = eps || 0.01;
+  }
+  to(t) {
+    this.t = t;
+    if (reduce.matches) { this.x = t; this.v = 0; active.delete(this); this.apply(t); return; }
+    run(this);
+  }
+  set(x) { this.x = this.t = x; this.v = 0; active.delete(this); this.apply(x); }
+  step(dt) {
+    const { m, k, c } = this.p;
+    const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n; // 240 Hz alt adım, semplektik Euler
+    for (let i = 0; i < n; i++) {
+      this.v += ((-k * (this.x - this.t) - c * this.v) / m) * h;
+      this.x += this.v * h;
+    }
+    if (Math.abs(this.x - this.t) < this.eps && Math.abs(this.v) < this.eps * 8) {
+      this.x = this.t; this.v = 0; return false;
+    }
+    return true;
+  }
+}
+function run(s) {
+  active.add(s);
+  if (!raf) raf = rafHost.requestAnimationFrame(tick);
+}
+function tick(ts) {
+  raf = 0;
+  const dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.05) : 1 / 60;
+  lastTs = ts;
+  for (const s of active) {
+    const alive = s.step(dt);
+    s.apply(s.x);
+    if (!alive) active.delete(s);
+  }
+  if (active.size) raf = rafHost.requestAnimationFrame(tick); else lastTs = 0;
+}
+// Ana sayfa örtülünce rAF durur: üstte tutulan pencerenin kendi rAF'ı sürer.
+function setHost(h) {
+  const old = rafHost;
+  if (raf) old.cancelAnimationFrame(raf);
+  raf = 0; lastTs = 0; rafHost = h;
+  if (active.size) raf = h.requestAnimationFrame(tick);
+  restartTimerLoop(old);
+}
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+// Düğme: hover (--h) ve basış (ölçek) yaydan.
+function fluid(btn) {
+  const hov = new Spring(0, CRISP, (v) => btn.style.setProperty('--h', clamp01(v).toFixed(3)), 0.003);
+  const prs = new Spring(0, CRISP, (v) => { btn.style.transform = Math.abs(v) < 0.002 ? '' : 'scale(' + (1 - 0.05 * v).toFixed(4) + ')'; }, 0.003);
+  btn.addEventListener('pointerenter', () => hov.to(1));
+  btn.addEventListener('pointerleave', () => { hov.to(0); prs.to(0); });
+  btn.addEventListener('pointerdown', () => prs.to(1));
+  btn.addEventListener('pointerup', () => prs.to(0));
+  btn.addEventListener('pointercancel', () => prs.to(0));
+  btn.addEventListener('focus', () => hov.to(1));
+  btn.addEventListener('blur', () => hov.to(0));
+}
+
+// Belirme: hafif yükselerek ve görünürleşerek gelir.
+function enter(el) {
+  const s = new Spring(0, CALM, (p) => {
+    el.style.opacity = p >= 0.995 ? '' : clamp01(p).toFixed(3);
+    el.style.transform = p >= 0.995 ? '' : 'translateY(' + ((1 - p) * 10).toFixed(2) + 'px)';
+  }, 0.003);
+  s.apply(0);
+  s.to(1);
+}
+
+/* ------------------------------------------------------------------ *
+ * Durum
+ * ------------------------------------------------------------------ */
+const $ = (id) => document.getElementById(id);
+const body = document.body, reader = $('reader'), stage = $('stage'), scroller = $('scroller');
+const marker = $('marker'), wordsEl = $('words'), textEl = $('text');
+const sizeEl = $('size'), sizeOut = $('sizeOut'), slot = $('slot'), pipnote = $('pipnote');
+const editorMsg = $('editorMsg'), btnPip = $('btnPip'), btnFull = $('btnFull');
+const nameEl = $('name'), wpmEl = $('wpm'), wpmOut = $('wpmOut'), summaryEl = $('summary'), namesEl = $('names');
+const tclock = $('tclock'), tinfo = $('tinfo');
+
+// Tamamen uydurma örnek: biçimi gösterir.
+const SAMPLE = [
+  '1. Welcome · 0:00–0:20 · Anna',
+  'Hello everyone, we are the sample team. This script is made up and only shows the format.',
+  'Geçiş: Ben takes over for the demo.',
+  '',
+  '2. Demo · 0:20–1:10 · Ben, Cem',
+  'Açılış: Ben starts, Cem joins in the second half.',
+  '0:20 Ben, /home: "This is the home page. Everything you see is sample data."',
+  '0:40 Cem, /report: "And this is the report, with one clear number."',
+  '(Click the export button)',
+  '',
+  '3. Wrap-up · 1:10–1:40 · herkes',
+  'Anna: Thank you for watching.',
+  'Ben: You can find the code in the repository.',
+  'Cem: We are happy to take your questions.'
+].join('\n');
+const READ_O = 0.3;     // okunan kelimelerin solukluğu
+const PADX = 6, LH = 1.4; // LH: #words satır yüksekliği (CSS ile aynı)
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tp.' + k); return v == null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('tp.' + k, v); } catch (e) { /* depolama kapalı olabilir */ } }
+};
+
+let fs = Math.max(20, Math.min(80, parseInt(store.get('fs3', '32'), 10) || 32));
+let view = 'edit';           // 'edit' | 'read'
+let W = [], N = 0, cursor = 0, shown = 0, lineTop = -1, builtKey = null, lineStarts = [];
+let paras = [], units = [], curU = -1;
+let inset = 12;
+let pip = null;
+
+const scrollS = new Spring(0, CALM, (y) => { scroller.style.transform = 'translate3d(0,' + (-y).toFixed(2) + 'px,0)'; }, 0.05);
+const mk = { x: 0, y: 0, w: 0, h: 0 };
+const paintMarker = () => {
+  marker.style.width = mk.w.toFixed(2) + 'px';
+  marker.style.height = mk.h.toFixed(2) + 'px';
+  marker.style.transform = 'translate(' + mk.x.toFixed(2) + 'px,' + mk.y.toFixed(2) + 'px)';
+};
+const mkS = ['x', 'y', 'w', 'h'].map((k) => new Spring(0, CALM, (v) => { mk[k] = v; paintMarker(); }, 0.05));
+const mkO = new Spring(0, CALM, (v) => { marker.style.opacity = clamp01(v).toFixed(3); }, 0.003);
+
+function note(t) { editorMsg.textContent = t; if (t) enter(editorMsg); }
+
+/* ------------------------------------------------------------------ *
+ * Sayaç: bölümün/satırın bütçesini geriye sayar. Date.now() farkından hesaplanır
+ * (arka plana gidince kayma olmaz); ekran rAF ile tazelenir.
+ * ------------------------------------------------------------------ */
+const timerEl = $('timer'), targetEl = $('target');
+const clampTarget = (v) => { const n = parseInt(v, 10); return n >= 1 ? Math.min(120, n) : 0; };
+let targetMin = clampTarget(store.get('target', '0'));
+let wpm = Math.max(100, Math.min(220, parseInt(store.get('wpm', '150'), 10) || 150));
+let tRun = false, tAcc = 0, tStart = 0, timerRaf = 0, tShown = '';
+const pad2 = (n) => String(n).padStart(2, '0');
+const fmtClock = (sec) => pad2(Math.floor(sec / 60)) + ':' + pad2(sec % 60);
+function paintTimer() {
+  const u = units[curU];
+  const e = tAcc + (tRun ? Date.now() - tStart : 0);
+  let t = '00:00', over = false;
+  if (u) {
+    const rem = u.budget * 1000 - e;
+    if (rem <= 0) { over = true; t = '+' + fmtClock(Math.floor(-rem / 1000)); } else t = fmtClock(Math.ceil(rem / 1000));
+  }
+  if (t !== tShown) { tShown = t; tclock.textContent = t; }
+  timerEl.classList.toggle('over', over);
+}
+function timerLoop() { timerRaf = 0; paintTimer(); if (tRun) timerRaf = rafHost.requestAnimationFrame(timerLoop); }
+function restartTimerLoop(old) {
+  if (timerRaf) { (old || rafHost).cancelAnimationFrame(timerRaf); timerRaf = 0; }
+  if (tRun) timerRaf = rafHost.requestAnimationFrame(timerLoop);
+}
+function timerStart() { if (!tRun) { tRun = true; tStart = Date.now(); restartTimerLoop(); } }
+function timerStop() { if (tRun) { tAcc += Date.now() - tStart; tRun = false; restartTimerLoop(); paintTimer(); } }
+function timerReset() { tAcc = 0; tStart = Date.now(); paintTimer(); }
+function setUnit(u) {
+  curU = u;
+  const x = units[u];
+  tinfo.textContent = x ? [x.range, x.title, 'okuma ~' + fmtT(x.est), (u + 1) + '/' + units.length].filter(Boolean).join(' · ') : '';
+  tinfo.classList.toggle('slow', !!x && x.est > x.budget * 1.1);
+  tShown = '';
+}
+const unitAt = (c) => (N ? W[Math.min(c, N - 1)].u : 0);
+
+/* Ayar ekranı özeti: seçilen kişinin bölümleri ve toplam süre */
+let parsedText = null, parsed = null;
+function compiled() {
+  const t = textEl.value;
+  if (t !== parsedText) { parsedText = t; parsed = parseScript(t); }
+  return compile(parsed, nameEl.value, wpm, targetMin);
+}
+function refreshSummary() {
+  if (!textEl.value.trim()) { summaryEl.textContent = ''; return; }
+  const C = compiled();
+  namesEl.textContent = '';
+  C.names.forEach((n) => { const o = document.createElement('option'); o.value = n; namesEl.append(o); });
+  const total = C.units.reduce((a, u) => a + u.budget, 0);
+  if (!C.units.length) { summaryEl.textContent = 'Bu ad için gösterilecek bölüm bulunamadı.'; return; }
+  if (!C.hasHeaders) {
+    const w = C.units[0].words;
+    summaryEl.textContent = 'Başlıksız metin: ' + w + ' kelime, bütçe ' + fmtT(C.units[0].budget) + (targetMin ? ' (hedef süre)' : ' (~' + wpm + ' kelime/dk, tahmini)') + '.';
+    return;
+  }
+  const label = nameEl.value.trim() && !/^(hepsi|all)$/i.test(nameEl.value.trim()) ? nameEl.value.trim() : 'Tüm metin';
+  const ranges = C.units.map((u) => u.range || '—');
+  summaryEl.textContent = label + ': ' + C.units.length + ' bölüm, toplam ' + fmtT(total) + ' · ' + ranges.slice(0, 14).join('  ') + (ranges.length > 14 ? ' …' : '');
+}
+targetEl.value = targetMin ? String(targetMin) : '';
+targetEl.addEventListener('input', () => { targetMin = clampTarget(targetEl.value); store.set('target', targetMin); refreshSummary(); });
+wpmEl.value = String(wpm); wpmOut.textContent = String(wpm);
+wpmEl.addEventListener('input', () => { wpm = parseInt(wpmEl.value, 10); wpmOut.textContent = String(wpm); store.set('wpm', wpm); refreshSummary(); });
+wpmEl.addEventListener('pointerup', () => wpmEl.blur());
+nameEl.value = store.get('name', '');
+nameEl.addEventListener('input', () => { store.set('name', nameEl.value); refreshSummary(); });
+
+/* ------------------------------------------------------------------ *
+ * Metin: kelimelere böl, yerleşimi ölç
+ * ------------------------------------------------------------------ */
+function build(C) {
+  wordsEl.textContent = '';
+  const d = wordsEl.ownerDocument, frag = d.createDocumentFragment();
+  W = []; paras = C.paras; units = C.units;
+  const hintEl = (h) => { const el = d.createElement('div'); el.className = 'hint ' + h.cls; el.textContent = h.text; return el; };
+  paras.forEach((pr, pi) => {
+    pr.preEls = pr.pre.map((h) => { const el = hintEl(h); frag.append(el); return el; });
+    pr.anchorEl = pr.preEls.length ? pr.preEls[pr.preEls.length - 1] : null; // satırın hemen üstündeki ipucu
+    const box = d.createElement('div');
+    box.className = 'para';
+    pr.first = W.length;
+    const toks = pr.text.split(/\s+/).filter(Boolean);
+    toks.forEach((raw, ti) => {
+      const el = d.createElement('span');
+      el.className = 'w'; el.textContent = raw; el.dataset.i = String(W.length);
+      W.push({ el, s: null, ln: 0, para: pi, u: pr.unit });
+      box.append(el);
+      if (ti < toks.length - 1) box.append(' ');
+    });
+    frag.append(box);
+    pr.post.forEach((h) => frag.append(hintEl(h)));
+  });
+  wordsEl.append(frag);
+  N = W.length; cursor = 0; shown = 0; lineTop = -1; curU = -1;
+  mkO.set(0);
+}
+function computeLines() {
+  lineStarts = [];
+  let prev = null;
+  for (let i = 0; i < N; i++) {
+    const top = W[i].el.offsetTop;
+    if (top !== prev) { lineStarts.push(i); prev = top; }
+    W[i].ln = lineStarts.length - 1;
+  }
+}
+function applySize() {
+  reader.style.setProperty('--fs', fs + 'px');
+  inset = Math.round(fs * 0.2); // kameranın hemen altı: üstte yalnız küçük pay
+  scroller.style.paddingTop = inset + 'px';
+  sizeEl.value = String(fs); sizeOut.textContent = String(fs);
+}
+let lastW = 0, lastH = 0;
+function relayout(force) {
+  if (view !== 'read' || !N) return;
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!force && w === lastW && h === lastH) return;
+  lastW = w; lastH = h;
+  computeLines(); lineTop = -1;
+  place(true);
+}
+
+/* ------------------------------------------------------------------ *
+ * İmleç, vurgu, kayma
+ * ------------------------------------------------------------------ */
+function paintWord(i, dim, snap) {
+  const w = W[i];
+  const tgt = dim ? READ_O : 1;
+  if (!w.s) {
+    if (!dim) return;
+    w.s = new Spring(1, CALM, (v) => { w.el.style.opacity = Math.abs(v - 1) < 0.003 ? '' : clamp01(v).toFixed(3); }, 0.003);
+  }
+  if (snap) w.s.set(tgt); else w.s.to(tgt);
+}
+function render() {
+  const a = Math.min(shown, cursor), b = Math.max(shown, cursor);
+  const snap = (b - a) > 40;
+  for (let i = a; i < b && i < N; i++) paintWord(i, i < cursor, snap);
+  shown = cursor;
+}
+function place(snapAll) {
+  if (view !== 'read' || !N) return;
+  if (cursor >= N) { mkO.to(0); return; }
+  const el = W[cursor].el, top = el.offsetTop;
+  // Kutu satır kutusuna oturur; yazı tipinin kendi üst/alt boşluğundan bağımsız.
+  const lineBox = top + (el.offsetHeight - fs * LH) / 2;
+  const x = el.offsetLeft - PADX, y = lineBox + fs * 0.1, w = el.offsetWidth + 2 * PADX, h = fs * 1.2;
+  const newLine = top !== lineTop;
+  if (snapAll || newLine) {
+    // Satır değişince kutu yeni kelimeye oturur; gözün izlediği şey metnin yumuşak kaymasıdır.
+    mkS[0].set(x); mkS[1].set(y); mkS[2].set(w); mkS[3].set(h);
+    lineTop = top;
+    const pr = paras[W[cursor].para];
+    const anchor = (pr.anchorEl && W[pr.first].el.offsetTop === top) ? pr.anchorEl.offsetTop : top; // satırın üstündeki ipucu da görünsün
+    const t = Math.max(0, anchor - inset);
+    if (snapAll) scrollS.set(t); else scrollS.to(t);
+  } else {
+    mkS[0].to(x); mkS[1].to(y); mkS[2].to(w); mkS[3].to(h);
+  }
+  if (snapAll) mkO.set(1); else mkO.to(1);
+}
+function setCursor(c) {
+  c = Math.max(0, Math.min(N, c));
+  if (c === cursor) return;
+  const fwd = c > cursor;
+  cursor = c;
+  render(); place(false);
+  if (view === 'read') {
+    // İlk ileri hareketle sayaç başlar; başka bölüme/satıra geçince yeni bütçeyle sıfırlanır.
+    const u = unitAt(c);
+    if (u !== curU) { setUnit(u); timerReset(); if (fwd) timerStart(); } else if (fwd) timerStart();
+  }
+}
+function moveWord(d) { setCursor(cursor + d); }
+function moveLine(d) {
+  if (!N) return;
+  const cur = W[Math.min(cursor, N - 1)];
+  const ln = Math.max(0, Math.min(lineStarts.length - 1, cur.ln + d));
+  setCursor(lineStarts[ln]);
+}
+
+wordsEl.addEventListener('click', (e) => {
+  const el = e.target.closest && e.target.closest('.w');
+  if (el) setCursor(parseInt(el.dataset.i, 10));
+});
+stage.addEventListener('wheel', (e) => { e.preventDefault(); scrollS.to(Math.max(0, scrollS.t + e.deltaY)); }, { passive: false });
+
+/* ------------------------------------------------------------------ *
+ * Eylemler
+ * ------------------------------------------------------------------ */
+function enterReader() {
+  const text = textEl.value;
+  if (!text.trim()) { note('Önce metni yapıştır.'); textEl.focus(); return false; }
+  const key = [text, nameEl.value, wpm, targetMin].join('\u0001');
+  if (key !== builtKey) {
+    const C = compiled();
+    if (!C.paras.length) { note('Bu ad için gösterilecek bölüm bulunamadı.'); nameEl.focus(); return false; }
+    build(C); builtKey = key;
+  }
+  note('');
+  view = 'read';
+  body.classList.add('read');
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  applySize();
+  computeLines(); lineTop = -1; lastW = lastH = 0;
+  shown = 0;
+  for (let i = 0; i < N; i++) paintWord(i, i < cursor, true);
+  shown = cursor;
+  place(true);
+  if (unitAt(cursor) !== curU) { setUnit(unitAt(cursor)); timerReset(); }
+  paintTimer();
+  enter(reader);
+  return true;
+}
+function edit() {
+  timerStop(); // ayara dönünce durur, sıfırlanmaz
+  if (pip) pip.close();
+  view = 'edit';
+  body.classList.remove('read');
+  enter($('editor'));
+  textEl.focus();
+}
+function setSize(v) {
+  fs = Math.max(20, Math.min(80, v));
+  store.set('fs3', fs);
+  applySize();
+  relayout(true);
+}
+function toggleFull() {
+  const de = document.documentElement;
+  if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
+  if (de.requestFullscreen) de.requestFullscreen().catch(() => {});
+}
+async function togglePip() {
+  if (pip) { pip.close(); return; }
+  if (view !== 'read' && !enterReader()) return;
+  try {
+    const w = await window.documentPictureInPicture.requestWindow({
+      width: Math.max(420, Math.min(960, Math.round(stage.clientWidth || 720))),
+      height: 260
+    });
+    const d = w.document;
+    const st = d.createElement('style');
+    st.textContent = $('css').textContent;
+    d.head.append(st);
+    d.title = 'Teleprompter';
+    d.documentElement.lang = 'tr';
+    d.body.className = 'pip';
+    d.body.append(reader);
+    pip = w;
+    pipnote.hidden = false;
+    bindKeys(d);
+    setHost(w);
+    w.addEventListener('resize', () => relayout(false));
+    w.addEventListener('pagehide', () => {
+      slot.append(reader);
+      pipnote.hidden = true;
+      pip = null;
+      setHost(window);
+      relayout(true);
+    });
+    relayout(true);
+  } catch (e) {
+    edit();
+    note('Üstte tutma açılamadı: ' + (e && e.message ? e.message : e));
+  }
+}
+
+const actions = {
+  read() { enterReader(); },
+  pip: togglePip,
+  full: toggleFull,
+  sample() {
+    if (textEl.value.trim() && textEl.value !== SAMPLE) { note('Metin kutusu dolu: önce temizle, sonra örneği yükle.'); return; }
+    textEl.value = SAMPLE; store.set('text', SAMPLE); note(''); refreshSummary();
+  }
+};
+document.querySelectorAll('[data-action]').forEach((b) => {
+  fluid(b);
+  b.addEventListener('click', (e) => {
+    const fn = actions[b.dataset.action];
+    if (fn) fn();
+    if (e.detail > 0) b.blur();
+  });
+});
+sizeEl.addEventListener('input', () => setSize(parseInt(sizeEl.value, 10)));
+sizeEl.addEventListener('pointerup', () => sizeEl.blur());
+
+textEl.value = store.get('text', '');
+textEl.addEventListener('input', () => { store.set('text', textEl.value); if (editorMsg.textContent) note(''); refreshSummary(); });
+
+/* ------------------------------------------------------------------ *
+ * Klavye (ana sayfada ve üstte tutulan pencerede). Basılı tutma (key repeat) akıcı ilerler.
+ * ------------------------------------------------------------------ */
+function isField(t) { return t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName); }
+function onKey(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || isField(e.target)) return;
+  const k = e.key;
+  if (k === 'f' || k === 'F') { e.preventDefault(); toggleFull(); return; }
+  if (view !== 'read') return;
+  switch (k) {
+    case 'Escape': e.preventDefault(); edit(); break;
+    case ' ': case 'Spacebar': e.preventDefault(); moveLine(e.shiftKey ? -1 : 1); break;
+    case 'PageDown': e.preventDefault(); moveLine(1); break;
+    case 'PageUp': e.preventDefault(); moveLine(-1); break;
+    case 'ArrowRight': e.preventDefault(); moveWord(1); break;
+    case 'ArrowLeft': e.preventDefault(); moveWord(-1); break;
+    case 'ArrowDown': e.preventDefault(); moveLine(1); break;
+    case 'ArrowUp': e.preventDefault(); moveLine(-1); break;
+    case 'Home': e.preventDefault(); setCursor(0); timerReset(); break;
+    case 't': case 'T': e.preventDefault(); timerEl.hidden = !timerEl.hidden; break;
+    case '+': case '=': e.preventDefault(); setSize(fs + 2); break;
+    case '-': case '_': e.preventDefault(); setSize(fs - 2); break;
+  }
+}
+function bindKeys(doc) { doc.addEventListener('keydown', onKey); }
+bindKeys(document);
+
+/* ------------------------------------------------------------------ *
+ * Açılış
+ * ------------------------------------------------------------------ */
+window.addEventListener('resize', () => relayout(false));
+if ('ResizeObserver' in window) new ResizeObserver(() => relayout(false)).observe(stage);
+if (window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === 'function') btnPip.hidden = false;
+if (document.documentElement.requestFullscreen) btnFull.hidden = false;
+applySize();
+refreshSummary();
+enter($('editor'));
+})();
+</script>
+</body>
+</html>
