@@ -63,6 +63,11 @@ output { color: var(--ink); min-width: 2.2em; display: inline-block; }
 #editorMsg { margin: 0; min-height: 1.4em; color: var(--ink); font-weight: 600; }
 .summary { margin: 0; min-height: 1.4em; font-size: 13px; color: var(--mute); }
 input[type=text] { width: 150px; }
+#outlineBox { flex: 0 1 auto; max-height: 30vh; overflow: auto; background: var(--s1); padding: 6px 10px; font-size: 13px; color: var(--mute); }
+#outlineBox summary { cursor: pointer; color: var(--ink); font-weight: 600; }
+.orow { padding: 2px 6px; }
+.orow.sub { margin-left: 18px; }
+.orow.mine { color: var(--ink); background: var(--s2); }
 .keys { margin: 0; font-size: 12px; color: var(--mute); }
 
 /* Okuma alanı: yalnızca metin */
@@ -126,6 +131,10 @@ body.pip #reader { height: 100vh; }
       </label>
     </div>
     <p class="summary" id="summary" role="status"></p>
+    <details id="outlineBox" open hidden>
+      <summary>Bölümler</summary>
+      <div id="outline"></div>
+    </details>
     <div class="row">
       <label>Yazı boyutu
         <input type="range" id="size" min="20" max="80" step="2" value="32">
@@ -168,9 +177,11 @@ body.pip #reader { height: 100vh; }
 const nrm = (s) => String(s).toLowerCase().normalize('NFD').replace(/\p{M}+/gu, '')
   .replace(/ı/g, 'i').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const TIME = '\\d{1,2}(?::\\d{2}){1,2}';
-const HEADER = new RegExp('^(\\d+)[.)]\\s+(.+?)\\s*[·|]\\s*(' + TIME + ')\\s*[–—-]\\s*(' + TIME + ')\\s*(?:[·|]\\s*(.*))?$', 'u');
+const HEADER = new RegExp('^(\\d+)[.)]\\s+(.+?)\\s*[·|]\\s*(' + TIME + ')(?:\\s*[–—-]\\s*(' + TIME + '))?\\s*(?:[·|]\\s*(.*))?$', 'u');
+const SUBHEAD = new RegExp('^(' + TIME + ')(?:\\s*[–—-]\\s*(' + TIME + '))?\\s*[·|]\\s*(\\p{L}[\\p{L}\\p{N}\'’-]*)\\s*(?:[·|]\\s*(.*))?$', 'u');
 const STAMP = new RegExp('^(' + TIME + ')\\s+(\\p{Lu}[\\p{L}\\p{N}\'’-]*)(.*)$', 'u');
 const LABEL = /^(\p{Lu}[\p{L}\p{N}'’-]*)\s*:\s+(.+)$/u;
+const QA = /^(?:Q|S|Soru)\s*:\s*(.+?)\s+(?:A|C|Cevap)\s*:\s*(.+)$/u;
 const HINT_LABEL = /^(gecis|acilis|basta bir kez|olasi sorular|possible questions|likely questions|sahne|notlar?|ipucu|transition|opening|cue|notes?|tips?)( |$)/;
 const QNA_LABEL = /^(olasi sorular|possible questions|likely questions)/;
 const EVERY = /(^| )(herkes|everyone|everybody|all)( |$)/;
@@ -183,6 +194,7 @@ const fmtT = (sec) => {
 };
 const hasWord = (hay, w) => (' ' + hay + ' ').includes(' ' + w + ' ');
 const wc = (t) => t.split(/\s+/).filter(Boolean).length;
+const rangeStr = (a, b) => (a == null ? '' : b != null ? fmtT(a) + '–' + fmtT(b) : fmtT(a));
 function splitNotes(s) {
   const notes = [];
   const text = s.replace(/\[([^\]]*)\]|\(([^)]*)\)/g, (m, a, b) => { notes.push((a || b || '').trim()); return ' '; })
@@ -192,22 +204,36 @@ function splitNotes(s) {
 function parseScript(text) {
   const secs = [], names = [];
   let cur = null, qna = false;
-  const addName = (n) => { if (n && !names.some((x) => nrm(x) === nrm(n))) names.push(n); };
-  const open = (o) => { cur = Object.assign({ no: null, title: '', start: null, end: null, spk: '', lines: [] }, o); secs.push(cur); qna = false; };
-  const hint = (t) => cur.lines.push({ k: 'hint', text: t });
+  const addName = (n) => { if (n && !EVERY.test(nrm(n)) && !names.some((x) => nrm(x) === nrm(n))) names.push(n); };
+  const open = (o) => { cur = Object.assign({ no: null, title: '', start: null, end: null, spk: '', lines: [], subs: [], curSub: null }, o); secs.push(cur); qna = false; };
+  const add = (o) => cur.lines.push(Object.assign({ sub: cur.curSub }, o));
+  const hint = (t) => add({ k: 'hint', text: t });
   for (const raw of text.replace(/\r/g, '').split('\n')) {
-    const line = raw.trim();
+    // Baştaki işaret karakterleri (★ ● ▶ • ✦ ...) ve madde çizgileri satırın anlamını değiştirmez.
+    const line = raw.trim().replace(/^[\s\p{So}\u2022\u2023\u25E6]+/u, '').replace(/^[-*>]\s+/, '').trim();
     if (!line) continue;
     const h = HEADER.exec(line);
     if (h) {
-      open({ no: h[1], title: h[2].trim(), start: parseT(h[3]), end: parseT(h[4]), spk: (h[5] || '').trim() });
-      cur.spk.split(/[\s,&;·|]+/).forEach((t) => { if (/^\p{Lu}/u.test(t) && !EVERY.test(nrm(t))) addName(t); });
+      open({ no: h[1], title: h[2].trim(), start: parseT(h[3]), end: h[4] ? parseT(h[4]) : null, spk: (h[5] || '').trim() });
+      cur.spk.split(/[\s,&;·|]+/).forEach((t) => { if (/^\p{Lu}/u.test(t)) addName(t); });
       continue;
     }
     if (!cur) open({});
     if (qna) { hint(line); continue; }
+    let m;
+    if (cur.no !== null && (m = SUBHEAD.exec(line))) { // alt bölüm: "MM:SS(–MM:SS)? · Konuşmacı( · Konu)?"
+      cur.subs.push({ t0: parseT(m[1]), t1: m[2] ? parseT(m[2]) : null, name: m[3], herkes: EVERY.test(nrm(m[3])), topic: (m[4] || '').trim() });
+      cur.curSub = cur.subs.length - 1;
+      addName(m[3]);
+      continue;
+    }
     if (/^[\[(].*[\])]$/.test(line)) { hint(line.slice(1, -1).trim()); continue; }
-    let m = /^([^:]{1,40}?)\s*:\s*(.*)$/.exec(line);
+    if ((m = QA.exec(line))) {
+      const { text: sp, notes } = splitNotes(m[2]);
+      add({ k: 'qa', speech: sp, notes, hint: 'S: ' + m[1].trim(), hintCls: 'hint' });
+      continue;
+    }
+    m = /^([^:]{1,40}?)\s*:\s*(.*)$/.exec(line);
     if (m && HINT_LABEL.test(nrm(m[1]))) { if (QNA_LABEL.test(nrm(m[1]))) qna = true; hint(line); continue; }
     if ((m = STAMP.exec(line))) {
       const { text: rest, notes } = splitNotes(m[3]);
@@ -223,71 +249,123 @@ function parseScript(text) {
       speech = clean(speech);
       addName(m[2]);
       if (!speech) { hint(line); continue; }
-      cur.lines.push({ k: 'stamp', t: parseT(m[1]), name: m[2], speech, hint: hintText, notes: [] });
+      add({ k: 'stamp', t: parseT(m[1]), name: m[2], speech, hint: hintText, notes: [] });
       continue;
     }
     if ((m = LABEL.exec(line))) {
       const { text: sp, notes } = splitNotes(m[2]);
       if (!sp) { hint(line); continue; }
       addName(m[1]);
-      cur.lines.push({ k: 'label', name: m[1], speech: sp, notes });
+      add({ k: 'label', name: m[1], speech: sp, notes });
       continue;
     }
     const { text: sp, notes } = splitNotes(line);
     if (!sp) { hint(notes.join(' · ')); continue; }
-    cur.lines.push({ k: 'plain', speech: sp, notes });
+    add({ k: 'plain', speech: sp, notes });
   }
   return { secs, names, hasHeaders: secs.some((s) => s.no !== null) };
 }
-// Seçilen ada göre gösterilecek paragraflar ve süre birimleri. sel boş ya da "hepsi" = tüm metin.
+// Alt bölümün bütçesi: açık bitiş varsa bitiş-başlangıç; yoksa sonraki alt başlığa (ya da bölüm bitişine) kadar.
+// Sonuç 0 ya da negatifse bütçe yok (null): kelime sayısından tahmin edilir.
+function subInfo(sec, i, wpm) {
+  const s = sec.subs[i], nx = sec.subs[i + 1];
+  let budget = null;
+  if (s.t1 != null) { if (s.t1 > s.t0) budget = s.t1 - s.t0; }
+  else { const e = nx ? nx.t0 : sec.end; if (e != null && e > s.t0) budget = e - s.t0; }
+  const words = sec.lines.reduce((a, l) => a + (l.sub === i && l.speech ? wc(l.speech) : 0), 0);
+  const est = Math.max(1, Math.round(words / wpm * 60));
+  return { t0: s.t0, t1: s.t1, budget, est, estimated: budget == null, range: rangeStr(s.t0, s.t1) };
+}
+const selOf = (selRaw) => { const n = nrm(selRaw); return (n === '' || n === 'hepsi' || n === 'all' || n === 'tumu') ? '' : n; };
+// Seçilen ada göre gösterilecek paragraflar ve süre birimleri. Ad boş ya da "hepsi" = tüm metin.
 function compile(P, selRaw, wpm, targetMin) {
-  const selN = nrm(selRaw);
-  const sel = (selN === '' || selN === 'hepsi' || selN === 'all' || selN === 'tumu') ? '' : selN;
+  const sel = selOf(selRaw);
   const paras = [], units = [];
   const note = (t) => ({ text: t, cls: 'hint' });
+  const disp = (w) => (sel && w !== 'Herkes' && nrm(w) === sel ? 'Sen · ' + w : w);
   for (const sec of P.secs) {
+    const header = sec.no !== null;
+    if (!header && P.hasHeaders) continue; // ilk bölüm başlığından önceki satırlar yok sayılır
     const spkN = nrm(sec.spk);
-    const herkes = EVERY.test(spkN), header = sec.no !== null;
-    if (header && sel && !herkes && !hasWord(spkN, sel)) continue;
+    const herkes = EVERY.test(spkN);
+    const subOk = sec.subs.map((s) => sel === '' || s.herkes || hasWord(nrm(s.name), sel));
+    if (header && sel && !herkes && !hasWord(spkN, sel) && !subOk.some(Boolean)) continue;
     const multi = herkes || /[,&;]|\s(ve|and)\s/i.test(sec.spk);
     const stamps = sec.lines.filter((l) => l.k === 'stamp');
     const hasLabels = sec.lines.some((l) => l.k === 'label');
-    const plainOk = sel === '' || !header || !(stamps.length || hasLabels) || !multi;
+    // Etiketsiz ortak satırlar herkese görünür ("herkes" bölümü); çok konuşmacılı etiketli bölümde gizlenir.
+    const plainOk = sel === '' || !header || herkes || !(stamps.length || hasLabels) || !multi;
+    const spkNames = sec.spk.split(/[\s,&;·|]+/).filter((t) => /^\p{Lu}/u.test(t) && !EVERY.test(nrm(t)));
+    const secWho = herkes ? 'Herkes' : (spkNames.join(', ') || sec.spk);
     const reads = [];
     let pending = [];
     for (const l of sec.lines) {
       if (l.k === 'hint') { pending.push(note(l.text)); continue; }
-      let key = null;
-      if (l.k === 'stamp') { if (sel === '' || hasWord(nrm(l.name), sel)) key = 'T' + stamps.indexOf(l); }
-      else if (l.k === 'label') { if (sel === '' || hasWord(nrm(l.name), sel)) key = 'S'; }
+      let key = null, who = secWho;
+      if (l.sub != null) {
+        const s = sec.subs[l.sub];
+        who = s.herkes ? 'Herkes' : s.name;
+        if (subOk[l.sub]) key = 'B' + l.sub;
+      } else if (l.k === 'stamp') { who = l.name; if (sel === '' || hasWord(nrm(l.name), sel)) key = 'T' + stamps.indexOf(l); }
+      else if (l.k === 'label') { who = l.name; if (sel === '' || hasWord(nrm(l.name), sel)) key = 'S'; }
       else if (plainOk) key = 'S';
       if (!key) continue;
       const pre = pending; pending = [];
-      if (l.hint) pre.push({ text: l.hint, cls: 'path' });
-      reads.push({ l, key, pre, post: (l.notes || []).map(note) });
+      if (l.hint) pre.push({ text: l.hint, cls: l.hintCls || 'path' });
+      reads.push({ l, key, pre, post: (l.notes || []).map(note), who });
     }
     if (!reads.length) continue;
     reads[reads.length - 1].post.push(...pending);
-    if (header) reads[0].pre.unshift({ text: sec.no + '. ' + sec.title, cls: 'title' });
-    const idx = {};
+    const idx = {}, lastWho = {};
     for (const r of reads) {
       if (!(r.key in idx)) {
-        let t0 = sec.start, t1 = sec.end;
-        if (r.key !== 'S') { const i = +r.key.slice(1); t0 = stamps[i].t; t1 = i + 1 < stamps.length ? stamps[i + 1].t : sec.end; }
-        units.push({ sec: sec.no, title: sec.title, t0, t1, budget: (t0 != null && t1 != null && t1 > t0) ? t1 - t0 : null, words: 0 });
+        let t0 = sec.start, t1 = sec.end, budget = null, topic = '', range;
+        if (r.key[0] === 'B') {
+          const i = +r.key.slice(1), f = subInfo(sec, i, wpm);
+          t0 = f.t0; t1 = f.t1; budget = f.budget; range = f.range; topic = sec.subs[i].topic;
+        } else if (r.key[0] === 'T') {
+          const i = +r.key.slice(1); t0 = stamps[i].t; t1 = i + 1 < stamps.length ? stamps[i + 1].t : sec.end;
+          if (t1 != null && t1 > t0) budget = t1 - t0;
+        } else if (t0 != null && t1 != null && t1 > t0) budget = t1 - t0;
+        if (range === undefined) range = (t0 != null && t1 != null) ? fmtT(t0) + '–' + fmtT(t1) : rangeStr(t0, null);
+        units.push({ sec: sec.no, title: sec.title, topic, t0, t1, budget, range, words: 0, speaker: '' });
         idx[r.key] = units.length - 1;
       }
-      const u = idx[r.key];
-      units[u].words += wc(r.l.speech);
+      const u = idx[r.key], un = units[u];
+      if (header) { // konuşmacı şeridi: birimin başında ve konuşmacı değişince
+        if (lastWho[u] === undefined) {
+          un.speaker = disp(r.who);
+          r.pre.unshift({ text: un.speaker + ' · ' + sec.no + '. ' + sec.title + (un.topic ? ' · ' + un.topic : ''), cls: 'title' });
+        } else if (r.who !== lastWho[u]) r.pre.unshift({ text: disp(r.who), cls: 'title' });
+        lastWho[u] = r.who;
+      }
+      un.words += wc(r.l.speech);
       paras.push({ pre: r.pre, text: r.l.speech, post: r.post, unit: u });
     }
   }
   for (const u of units) {
     u.est = Math.max(1, Math.round(u.words / wpm * 60));
-    if (u.budget == null) u.budget = (!P.hasHeaders && targetMin > 0) ? targetMin * 60 : u.est;
-    u.range = (u.t0 != null && u.t1 != null) ? fmtT(u.t0) + '–' + fmtT(u.t1) : '';
+    u.estimated = u.budget == null;
+    if (u.estimated) u.budget = (!P.hasHeaders && targetMin > 0) ? targetMin * 60 : u.est;
   }
   return { paras, units, names: P.names, hasHeaders: P.hasHeaders };
+}
+// Ayar ekranındaki "Bölümler" listesi: tüm bölümler ve alt bölümler, seçili kişinin parçaları vurgulu.
+function outline(P, selRaw, wpm) {
+  const sel = selOf(selRaw), rows = [];
+  for (const sec of P.secs) {
+    if (sec.no === null) continue;
+    const spkN = nrm(sec.spk), herkes = EVERY.test(spkN);
+    const subMine = sec.subs.map((s) => sel !== '' && (s.herkes || hasWord(nrm(s.name), sel)));
+    const mine = sel !== '' && (herkes || hasWord(spkN, sel) || subMine.some(Boolean));
+    const dur = sec.end != null && sec.end > sec.start ? fmtT(sec.end - sec.start) : '';
+    rows.push({ lvl: 0, mine, text: [sec.no + ' · ' + sec.title, rangeStr(sec.start, sec.end), dur, sec.spk].filter(Boolean).join(' · ') });
+    sec.subs.forEach((s, i) => {
+      const f = subInfo(sec, i, wpm);
+      rows.push({ lvl: 1, mine: subMine[i], text: [f.range + ' ' + s.name, s.topic, f.estimated ? '~' + fmtT(f.est) + ' tahmini' : fmtT(f.budget)].filter(Boolean).join(' · ') });
+    });
+  }
+  return rows;
 }
 /* PARSER-END */
 
@@ -385,7 +463,7 @@ const marker = $('marker'), wordsEl = $('words'), textEl = $('text');
 const sizeEl = $('size'), sizeOut = $('sizeOut'), slot = $('slot'), pipnote = $('pipnote');
 const editorMsg = $('editorMsg'), btnPip = $('btnPip'), btnFull = $('btnFull');
 const nameEl = $('name'), wpmEl = $('wpm'), wpmOut = $('wpmOut'), summaryEl = $('summary'), namesEl = $('names');
-const tclock = $('tclock'), tinfo = $('tinfo');
+const tclock = $('tclock'), tinfo = $('tinfo'), outlineBox = $('outlineBox'), outlineEl = $('outline');
 
 // Tamamen uydurma örnek: biçimi gösterir.
 const SAMPLE = [
@@ -463,7 +541,7 @@ function timerReset() { tAcc = 0; tStart = Date.now(); paintTimer(); }
 function setUnit(u) {
   curU = u;
   const x = units[u];
-  tinfo.textContent = x ? [x.range, x.title, 'okuma ~' + fmtT(x.est), (u + 1) + '/' + units.length].filter(Boolean).join(' · ') : '';
+  tinfo.textContent = x ? [x.speaker, x.range, x.title, x.topic, x.estimated ? 'bütçe tahmini' : '', 'okuma ~' + fmtT(x.est), (u + 1) + '/' + units.length].filter(Boolean).join(' · ') : '';
   tinfo.classList.toggle('slow', !!x && x.est > x.budget * 1.1);
   tShown = '';
 }
@@ -477,8 +555,16 @@ function compiled() {
   return compile(parsed, nameEl.value, wpm, targetMin);
 }
 function refreshSummary() {
-  if (!textEl.value.trim()) { summaryEl.textContent = ''; return; }
+  if (!textEl.value.trim()) { summaryEl.textContent = ''; outlineBox.hidden = true; return; }
   const C = compiled();
+  outlineEl.textContent = '';
+  outline(parsed, nameEl.value, wpm).forEach((r) => {
+    const d = document.createElement('div');
+    d.className = 'orow' + (r.lvl ? ' sub' : '') + (r.mine ? ' mine' : '');
+    d.textContent = r.text;
+    outlineEl.append(d);
+  });
+  outlineBox.hidden = !C.hasHeaders;
   namesEl.textContent = '';
   C.names.forEach((n) => { const o = document.createElement('option'); o.value = n; namesEl.append(o); });
   const total = C.units.reduce((a, u) => a + u.budget, 0);

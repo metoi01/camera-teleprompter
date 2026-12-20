@@ -61,27 +61,38 @@ Paste a multi-person presentation script, type your own name in the **Your name*
 Format (this example is made up):
 
 ```text
-1. Welcome · 0:00–0:20 · Anna
+SAMPLE TEAM · TALK PLAN (3 min)
+★ = Ben
+
+1. Welcome · 00:00–00:20 · Anna
 Hello everyone, we are the sample team.
-Geçiş: Ben takes over for the demo.
+Ben will show the demo.
 
-2. Demo · 0:20–1:10 · Ben, Cem
-Açılış: Ben starts, Cem joins in the second half.
-0:20 Ben, /home: "This is the home page. Everything you see is sample data."
-0:40 Cem, /report: "And this is the report, with one clear number."
-(Click the export button)
+2. Demo · 00:20–01:10 · Ben, Cem
+00:20–00:40 · Ben · Home page
+This is the home page. Everything you see is sample data.
+★ 00:40–01:10 · Cem · Report
+And this is the report, with one clear number.
+Open the export menu here.
 
-3. Wrap-up · 1:10–1:40 · everyone
+3. Wrap-up · 01:10–01:40 · everyone
 Anna: Thank you for watching.
 Ben: You can find the code in the repository.
 Cem: We are happy to take your questions.
+
+4. Q&A · 01:40–03:00 · everyone
+Q: Is it free? A: Yes, it is open source.
 ```
 
-- **Section header**: `N. Title · M:SS–M:SS · Speakers` (separator `·` or `|`, range with `–` or `-`, `H:MM:SS` also works). A section is shown if your name is among the speakers as a whole word (case and accent insensitive) or if the speakers contain `herkes`, `everyone`, `everybody` or `all`. Other sections are hidden completely, and the arrow keys skip them.
-- **`Name: text`** lines belong only to that person. In a section that has such lines or timestamped lines, lines without a label are hidden unless the section has a single speaker.
-- **Timestamped lines** `M:SS Name, /path: "spoken text"`: only the quoted text is read; the path and click notes are shown as a small hint above the line. Each line gets its own budget, up to the next timestamp (or the end of the section).
-- **Hints are never read and never counted**: lines starting with `Geçiş:`, `Açılış:`, `Başta bir kez:`, `Transition:`, `Opening:`, `Note:` and similar, `[bracketed]` or `(parenthesised)` notes, and everything after a `Olası sorular` / `Possible questions` line in that section. They appear small and faint.
-- **Budget** of a section = end - start; the summary on the settings screen shows how many parts you have, the total time and the time ranges. The **Load sample** button inserts the example above.
+- **Everything before the first numbered section header is ignored** (titles, legends).
+- **Section header**: `N. Title · M:SS–M:SS · Speakers` (separator `·` or `|`; `0:15` and `00:15` both work; `H:MM:SS` too; the end time is optional). A section is shown if your name is among the speakers as a whole word (case and accent insensitive), if a sub-heading names you, or if the speakers contain `herkes`, `everyone`, `everybody` or `all`. Other sections are hidden completely, and the arrow keys skip them.
+- **Sub-sections**: a line `M:SS(–M:SS) · Speaker( · Topic)` starts a part that belongs to that speaker until the next sub-heading. Its budget is end - start, or the time to the next sub-heading (or the end of the section); if that is zero or negative, the budget is estimated from the word count and marked "estimated". The topic appears as a small hint.
+- **Leading symbols** such as `★ ● ▶ • ✦` are stripped and change nothing.
+- **`Name: text`** lines belong only to that person. In an `everyone` section, lines without a label are read by everybody. In another multi-speaker section that has labelled lines, unlabelled lines are hidden.
+- **`Q: question A: answer`** lines: the question is a faint hint, only the answer is read.
+- **Plain text lines are always read**, including hand-over sentences. Lines starting with `Transition:`, `Opening:`, `Note:` and similar, `[bracketed]` or `(parenthesised)` notes, and everything after a `Possible questions` line are hints: small, faint, never read and never counted. Old-style timestamped lines `M:SS Name, /path: "spoken text"` still work.
+- **Speaker strip**: above every part the reading screen shows `Speaker · N. Title (· Topic)`, `Everyone` for shared sections, and `You · Name` for your own parts.
+- **Sections list** on the settings screen shows every section and sub-section with time range, budget and speakers, with your parts highlighted. The summary line shows how many parts you have and the total time. **Load sample** inserts a small example.
 
 ## Timer
 
